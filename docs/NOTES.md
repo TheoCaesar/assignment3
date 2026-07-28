@@ -140,3 +140,59 @@ the freeze/unfreeze schedule doing exactly what it was designed to do
 
 **Not yet done:** haven't actually clicked "Submit Prediction" on Kaggle —
 that's a manual step for the user, not something to automate.
+
+## 2026-07-28 — LSTM variant notebook (comparison, not the graded submission)
+
+**What:** Added `notebooks/lstm_variant.ipynb`, a separate self-contained
+notebook building the assignment's alternate allowed path — a from-scratch
+LSTM decoder (`LSTMCellScratch`, no `torch.nn.LSTM`/`LSTMCell`, 2 layers,
+attention over the 49 image tokens at each step, hidden/cell state seeded
+from mean-pooled image features rather than zeros) — for architecture
+comparison against the graded Transformer submission.
+
+**Why a separate notebook, not a branch or a section in `assignment3.ipynb`:**
+owner's preference, to keep the graded Transformer deliverable untouched.
+Also chose to drop the Transformer *encoder* for this variant (CNN feeds the
+LSTM's attention directly) rather than keep it and only swap the decoder --
+the assignment frames Transformer-vs-LSTM as an either/or choice for the
+whole sequence-modelling stage, so keeping half the Transformer would blur
+the comparison. `build_optimizer`/`run_epoch` from the Transformer notebook
+are reused completely unchanged (both are generic over `model.backbone` /
+`model(images, captions_in)`).
+
+**Incident: overwrote the Transformer's real checkpoint.** The LSTM training
+cell was adapted from the Transformer notebook's Part 3.2 by swapping the
+model class name only — missed that the checkpoint/history save paths were
+still the shared `artifacts/best_model.pt` / `training_history.csv`. Ran it
+in the background; by epoch 5 it had overwritten `best_model.pt` (the real
+trained Transformer weights, epoch 13, val_loss=2.667) five times over with
+LSTM checkpoints.
+
+**Damage:** the actual trained Transformer weight tensors are gone --
+retraining (~3h) is the only way to get them back, the logged numbers don't
+let you reconstruct learned parameters. **Not lost:** `submission.csv` (already
+generated beforehand, untouched), `training_history.csv` (the Transformer's
+per-epoch log -- the overwrite only happens at the *end* of the training
+loop, and the process was killed at epoch 5 of the LSTM run, before that
+line ever executed), and obviously the Transformer notebook/code itself.
+
+**Fix:** killed the running job immediately on discovery. Renamed the
+already-overwritten file to `artifacts/best_model_lstm.pt` (it's a genuine,
+if very early, LSTM checkpoint -- epoch 5, val_loss=3.242 -- not garbage, just
+misnamed) rather than deleting it. Corrected the LSTM notebook's save paths
+to `best_model_lstm.pt` / `training_history_lstm.csv` so the two variants
+can never collide again. Defensively backed up `training_history.csv` to
+`training_history_transformer_BACKUP.csv` as soon as the mistake was caught
+(turned out not to be necessary, but was the right thing to do under
+uncertainty about what had already been overwritten).
+
+**Status: paused, not yet retrained.** Owner chose to fix the bug now and
+decide separately when to (a) retrain the Transformer to regenerate
+`best_model.pt`, and (b) restart the LSTM full training run. Both are ready
+to go, neither is running.
+
+**Lesson for future checkpoint/artifact paths in this project:** when
+adapting a training cell for a new model variant, treat every output path
+(checkpoint, history CSV, submission CSV) as a value to double-check
+explicitly, not just the model class name -- a partial find-and-replace is
+exactly how a shared filename slips through.
