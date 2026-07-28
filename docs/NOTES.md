@@ -1,0 +1,142 @@
+# Process Notes
+
+Running log of decisions made during this project, in plain language, for
+replication purposes. Newest entries at the bottom.
+
+## 2026-07-27 — Environment setup
+
+**What:** Created a project-local virtualenv (`.venv`) using Python 3.11
+(fetched via `uv python install 3.11`), instead of the system Python 3.14.
+Installed `torch==2.13.0+cu130` / `torchvision==0.28.0+cu130` from the
+`cu130` PyTorch wheel index, plus pandas, pillow, matplotlib, nltk, tqdm,
+jupyter/ipykernel, scikit-learn. Registered a Jupyter kernel named `asgn3`.
+
+**Why:** The machine's WSL Ubuntu (26.04) ships only Python 3.14 system-wide.
+PyTorch's official CUDA-enabled wheels do not yet build for 3.14, so `pip
+install torch` under the system interpreter silently resolves to a CPU-only
+build — this is why GPU training didn't work previously. Python 3.11 has
+full PyTorch CUDA wheel support. The GPU is an NVIDIA T600 Laptop (4GB VRAM,
+driver supports up to CUDA 13.2); `cu130` wheels were chosen over the newer
+`cu132` index since 13.0 is the more established/tested build and the driver
+is backward-compatible with it.
+
+**Verified:** `torch.cuda.is_available()` returns `True`, device reports as
+`NVIDIA T600 Laptop GPU`, and a test matmul ran on GPU successfully.
+
+**How to reproduce:**
+```bash
+uv python install 3.11
+uv venv --python 3.11 .venv
+source .venv/bin/activate
+uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+uv pip install pandas pillow numpy matplotlib nltk tqdm jupyter ipykernel scikit-learn
+python -m ipykernel install --user --name=asgn3 --display-name="assignment3 (py3.11+cu130)"
+uv pip freeze > requirements.txt
+```
+
+**Note on VRAM:** 4GB is small. Expect to need small batch sizes and possibly
+gradient accumulation once training starts — flagged here so it isn't a
+surprise later.
+
+## 2026-07-27 — Trimmed requirements.txt
+
+**What:** Removed `scikit-learn`, `scipy`, `joblib`, `threadpoolctl`, `nbclient`,
+`nbconvert` from the venv and regenerated `requirements.txt` (143 -> 137 lines).
+Kept the full `jupyter` metapackage (JupyterLab, notebook server, etc.).
+
+**Why:** `scikit-learn`/`scipy` were installed speculatively and nothing in
+`src/` or the notebooks actually imports them — the train/val split is
+hand-rolled in `src/data.py` and BLEU-4 will come from `nltk`. `nbclient`/
+`nbconvert` were only used by the assistant to headlessly execute a notebook
+for verification, not part of the normal workflow. `jupyter` was kept in full
+(not trimmed to just `ipykernel`) because notebooks here are run via the
+browser-based Jupyter UI, which needs the full server/lab stack.
+
+## 2026-07-27 — Moved from `src/*.py` to a single notebook
+
+**What:** Deleted `src/` (the `data.py` module) and the split
+`01_data_pipeline.ipynb`. Everything now lives in one notebook,
+`notebooks/assignment3.ipynb`, organized into `## Part N` markdown sections:
+data pipeline, model, (next: training, inference, BLEU-4 eval).
+
+**Why:** Owner's explicit preference — wants everything maintained directly
+in the notebook rather than split across `.py` modules, so each stage can be
+run and inspected as cells rather than needing to jump between files. A
+single notebook also makes "run top to bottom to replicate" literal.
+
+**Verified:** Executed the full notebook headlessly
+(`jupyter nbconvert --execute`) after writing the model section. Backbone:
+4,007,548 params (< 6M limit). A real batch flows through
+`encode`/`decode` on GPU with the correct output shape
+`(batch, seq_len-1, vocab_size)`. Total model params: 11,372,230; trainable
+with backbone frozen: 7,364,682.
+
+## 2026-07-27 — Training loop, inference, and BLEU-4 eval added (Parts 3-5)
+
+**What:** Added the training loop (two AdamW param groups at 10x LR split,
+backbone freeze/unfreeze schedule, fp16 autocast + GradScaler, grad
+clipping, best-checkpoint saving to `artifacts/best_model.pt`), greedy
+decoding + `submission.csv` writer, and a local BLEU-4 evaluator (`nltk`,
+smoothed) over the validation split.
+
+**Why:** Same reasoning as `CLAUDE.md`'s stated gotchas — frozen backbone for
+`cfg.freeze_backbone_epochs` epochs so the randomly-initialized decoder's
+early huge gradients don't wreck pretrained ImageNet features; 10x smaller
+backbone LR once unfrozen for the same reason on a smaller scale. Local
+BLEU-4 exists so we're not burning one of the 5 daily Kaggle submissions to
+find out the pipeline is broken.
+
+**Verified (smoke test, not real training):** Ran 3 epochs on a 256-sample
+subset — train loss 7.85 -> 6.70 -> 6.07, val loss 7.10 -> 6.44 -> 5.99, i.e.
+loss decreases as expected and nothing is mechanically broken. Also verified
+the inference and BLEU-4 cells run end-to-end without error using a
+throwaway 1-gradient-step model (never saved) — submission CSV wrote all
+2000 test rows with correct `Id,Caption` columns, and `evaluate_bleu4` ran
+without error on a val subset (score ~0, expected — the model had one
+gradient step, so this only checks the code path, not caption quality).
+
+**Not yet done:** the real full-dataset training run (Part 3.2,
+`cfg.num_epochs=20`) has **not** been executed — the smoke test measured
+~12-18 min/epoch on the full 5482-image training set (two timing runs
+varied: 1108s vs 736s per epoch, likely OS file-cache warm-up on the second
+run), which would put a full 20-epoch run at roughly 4-6 hours. Left for a
+deliberate run rather than launched automatically, since it's long-running
+and eats real GPU time. Once it completes, uncomment the
+`generate_submission(...)` and `evaluate_bleu4(...)` calls in Parts 4-5 to
+get a real submission and a real BLEU-4 estimate before spending a Kaggle
+submission.
+
+## 2026-07-28 — Full training run complete: BLEU-4 = 0.2044
+
+**What:** Ran the real 20-epoch training in the background
+(`jupyter nbconvert --execute`, ~3 hours). Val loss bottomed out at epoch 13
+(`val_loss=2.667`) and crept back up afterward (2.673 -> 2.725 by epoch 19)
+while train loss kept falling — checkpointing saved the epoch-13 weights,
+not the last epoch, so `artifacts/best_model.pt` is the epoch-13 checkpoint.
+That upward creep starts right where the backbone unfreezes (epoch 3 was
+the last frozen epoch; degradation shows up a few epochs after unfreezing),
+consistent with the backbone starting to overfit/drift once its 10x-smaller
+LR is still enough to move it away from the val-optimal point over many
+epochs — a candidate thing to tune later (e.g. unfreeze later, or stop
+earlier).
+
+Restructured Part 4 to load `best_model.pt` explicitly at the top (rather
+than relying on the in-memory `model` from Part 3.2 in the same kernel
+session) — makes inference reproducible from a fresh kernel without
+re-running training. Removed the duplicate `load_checkpoint` from Part 6
+since Part 4 already does it; Part 6 now just reuses `model`/`vocab`.
+
+**Result:** `submission.csv` written (2000 rows, `Id,Caption`, verified
+format). **BLEU-4 on the 609-image validation split: 0.2044.** Qualitative
+spot-check (6 random val images) shows coherent, plausible captions — not
+just copying frequent training phrases.
+
+**Why this matters for methodology writeup:** the val-loss-vs-BLEU curve
+(training_history.csv) plus the epoch-13 best-checkpoint behavior is good
+evidence for the "explain your methodology" grading criterion — it shows
+the freeze/unfreeze schedule doing exactly what it was designed to do
+(stabilize early training) and then shows the natural next failure mode
+(mild overfitting after unfreeze) that a future iteration could address.
+
+**Not yet done:** haven't actually clicked "Submit Prediction" on Kaggle —
+that's a manual step for the user, not something to automate.

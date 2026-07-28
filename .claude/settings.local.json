@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(wsl.exe *)",
+      "Bash(curl -s https://download.pytorch.org/whl/torch/)",
+      "Bash(curl -s https://download.pytorch.org/whl/cu132/torch/)",
+      "Bash(curl -s https://download.pytorch.org/whl/cu130/torch/)"
+    ]
+  }
+}
