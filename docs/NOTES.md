@@ -196,3 +196,33 @@ adapting a training cell for a new model variant, treat every output path
 (checkpoint, history CSV, submission CSV) as a value to double-check
 explicitly, not just the model class name -- a partial find-and-replace is
 exactly how a shared filename slips through.
+
+## 2026-07-28 — Cleared the Transformer notebook from this branch
+
+**What:** Deleted `notebooks/assignment3.ipynb`, `submission.csv`,
+`artifacts/training_history.csv`,
+`artifacts/training_history_transformer_BACKUP.csv`, and the Transformer's
+three qualitative-check PNGs (`batch_preview.png`, `qualitative_check.png`,
+`val_samples_2.png`). Kept `artifacts/vocab.json` (shared -- same seed/csv,
+regenerated identically by either notebook) and `artifacts/best_model_lstm.pt`.
+Rewrote `README.md` to describe the LSTM variant as this branch's project,
+rather than leave it pointing at a now-deleted notebook.
+
+**Why:** Owner's explicit instruction -- this branch (`dev`) is scoped to the
+LSTM variant only going forward. Nothing in the project was committed to git
+at the time, so this was a permanent working-tree deletion, not a git
+history operation; owner confirmed that tradeoff explicitly (including
+deleting `submission.csv`, the actual Kaggle deliverable) before it happened.
+
+**Not touched:** `CLAUDE.md` -- its hard constraints (backbone <6M params,
+no `nn.LSTM`/`LSTMCell`, layer-count ceilings, augmentation requirement,
+etc.) apply to either sequence-modelling path, not just the Transformer one,
+so it wasn't "Transformer-specific" content to clear. Flagged this
+distinction rather than silently deciding it; revisit if the intent was
+actually to rewrite `CLAUDE.md`'s architecture framing too.
+
+**Net effect:** the BLEU-4=0.2044 / val_loss=2.667 Transformer results still
+exist as numbers earlier in this log and in the conversation that produced
+them, but the actual trained weights, notebook, and submission file for that
+path no longer exist in this working tree. Regenerating any of it means
+rebuilding the notebook from scratch, not just retraining.
