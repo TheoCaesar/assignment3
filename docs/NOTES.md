@@ -226,3 +226,63 @@ exist as numbers earlier in this log and in the conversation that produced
 them, but the actual trained weights, notebook, and submission file for that
 path no longer exist in this working tree. Regenerating any of it means
 rebuilding the notebook from scratch, not just retraining.
+
+## 2026-07-28 — Added beam search decoding (Part 5.1 / 6.1)
+
+**What:** `beam_search_decode` (single image, `beam_size` candidate
+sequences expanded each step, GNMT-style length-penalty normalization at the
+end), plus `generate_submission_beam` and `evaluate_bleu4_beam` as beam
+counterparts to the existing greedy versions.
+
+**Why:** Cheapest available lever for caption quality -- doesn't need any
+retraining, since it only changes how a trained model is decoded at
+inference time. Greedy decoding commits to the single best token at each
+step with no way to recover from an early bad choice; beam search keeps
+several candidate continuations alive and picks the best-scoring complete
+sequence.
+
+**Why per-image, not batched like `greedy_decode`:** each image needs its
+own independent set of beam_size candidates, expanded and pruned on their
+own -- there's no shared "batch of images" structure the way there is for
+greedy (one best token per image per step). Simpler to keep it a per-image
+loop than to build a beam-size x batch-size joint tensor for what's a
+one-off comparison run, not part of the training loop.
+
+**Verified:** ran against the existing partial (epoch-5, val_loss=3.242)
+LSTM checkpoint -- no errors, decode time ~0.05-0.27s/image (negligible).
+Greedy BLEU-4 on the full 609-image val split: 0.1208 (this checkpoint is
+only 5 epochs in, for context). Beam search (beam_size=5) on a 5-image
+sample: 0.1378 -- directionally consistent with beam search helping, though
+the sample is too small to call it conclusive; the real comparison happens
+once Part 4.2's full training run has produced a properly-trained
+checkpoint.
+
+## 2026-07-28 — v2: deeper LSTM decoder (branch `v2_lstm_variant_2.1`)
+
+**What:** `cfg.n_lstm_layers` 2 -> 4 (still under the <=8 hard limit).
+Re-suffixed every output path with `_v2`
+(`best_model_lstm_v2.pt`, `training_history_lstm_v2.csv`,
+`submission_lstm_v2.csv`, `submission_lstm_v2_beam.csv`) so this branch's
+artifacts can never collide with the 2-layer baseline's files still sitting
+in `artifacts/` on disk -- `artifacts/` is gitignored, so it survives branch
+checkouts untouched, which is exactly the collision class that overwrote a
+real checkpoint once already (see the entry above this one).
+
+**Why:** owner's explicit choice, to see whether more decoder depth helps,
+as its own variant on its own branch (`v2_lstm_variant_2.1`, branched from
+`v2_lstm_variant`).
+
+**Verified:** shape smoke test passes (9,364,166 total params / 5,356,618
+trainable frozen, vs. 8,313,542 / 4,305,994 for the 2-layer version).
+3-epoch loss smoke test decreases (8.371 -> 7.424 train, 8.342 -> 6.805 val)
+-- mechanics OK.
+
+**Flagging before a real run:** epoch time roughly doubled --
+~2136s/epoch estimated (~35 min) vs. ~912s/epoch for the 2-layer version.
+A full 20-epoch run is now more like **~12 hours**, not ~5. Not started
+without confirming that's an acceptable trade for the depth increase.
+
+**Note:** the existing `artifacts/best_model_lstm.pt` (2-layer, epoch 5) is
+not warm-start-compatible with this 4-layer model -- different number of
+`decoder.cells` entries in the state dict. v2 needs training from scratch,
+it can't resume from that checkpoint.
