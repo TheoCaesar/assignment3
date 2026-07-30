@@ -286,3 +286,40 @@ without confirming that's an acceptable trade for the depth increase.
 not warm-start-compatible with this 4-layer model -- different number of
 `decoder.cells` entries in the state dict. v2 needs training from scratch,
 it can't resume from that checkpoint.
+
+## 2026-07-30 — dialed back to a 3-layer decoder (middle ground)
+
+**What:** `cfg.n_lstm_layers` 4 -> 3. Output paths changed from the `_v2`
+suffix to `_3layer` (`best_model_lstm_3layer.pt`,
+`training_history_lstm_3layer.csv`, `submission_lstm_3layer.csv`,
+`submission_lstm_3layer_beam.csv`) -- same collision-avoidance reasoning as
+before, since a 3-layer state dict can't overwrite the existing 4-layer
+checkpoint safely either. `artifacts/best_model_lstm_v2.pt` (the 4-layer
+checkpoint from the entry above) is left on disk untouched in case that
+depth is worth revisiting.
+
+**Why:** the 4-layer run's ~12hr/20-epoch estimate was flagged before
+starting and never confirmed as worth it. 3 layers keeps some of the added
+capacity over the original 2-layer baseline while (hopefully) staying closer
+to that baseline's ~912s/epoch than the 4-layer version's ~2136s/epoch.
+
+**Verified:** shape smoke test passes (8,838,854 total params / 4,831,306
+trainable frozen -- between the 2-layer and 4-layer counts, as expected).
+3-epoch loss smoke test decreases (8.372 -> 7.331 train, 8.346 -> 6.824 val)
+-- mechanics OK, actually run in the notebook this time (not just described).
+
+**Epoch-time estimate -- two measurements, real variance, not just
+noise:** ran the same 3-epoch/256-sample smoke test twice back to back (once
+as a standalone script, once as the notebook's own cell) and got
+~869s/epoch and ~1582s/epoch respectively -- a ~1.8x spread on identical
+code and data. Likely thermal throttling on the T600 laptop GPU (idle temp
+was already 52C before either run) rather than a real difference in the
+model. Treating the slower, notebook-recorded number as the planning
+estimate to be conservative: **~1582s/epoch -> ~8.8 hours for the full
+20-epoch run**, vs. ~5hr (2-layer) and ~12hr (4-layer). Confirms 3 layers is
+a genuine middle ground on time, but the throttling means real elapsed time
+on a full run could land anywhere in that ~869-1582s/epoch range depending
+on how hot the laptop runs over hours, not just minutes.
+
+**Not started:** the full training run (Part 4.2) still needs to be kicked
+off deliberately -- not automatic just from updating the config.
